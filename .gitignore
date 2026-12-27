@@ -1,7 +1,6 @@
 build/
-cache/
-logs/
 *.bak
 *.zip
 __pycache__/
 .ipynb_checkpoints/
+.config/
