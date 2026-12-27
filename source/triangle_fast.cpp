@@ -1,0 +1,359 @@
+#include <iostream>
+#include <iomanip>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <map>
+#include <cstdint>
+#include <cstring>
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <gmp.h>
+#include <omp.h>
+
+// Primes 7..199 for incremental modular rejection during recursion
+static const uint64_t SMALL_P[] = {
+    7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
+    101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199
+};
+static const int N_SMALL_P = sizeof(SMALL_P) / sizeof(SMALL_P[0]);
+
+struct BigInt {
+    mpz_t z;
+    BigInt() { mpz_init(z); }
+    explicit BigInt(unsigned long v) { mpz_init_set_ui(z, v); }
+    BigInt(const BigInt& o) { mpz_init_set(z, o.z); }
+    BigInt& operator=(const BigInt& o) {
+        if (this != &o) mpz_set(z, o.z);
+        return *this;
+    }
+    BigInt(BigInt&& o) noexcept {
+        mpz_init(z);
+        mpz_swap(z, o.z);
+    }
+    BigInt& operator=(BigInt&& o) noexcept {
+        if (this != &o) mpz_swap(z, o.z);
+        return *this;
+    }
+    ~BigInt() { mpz_clear(z); }
+};
+
+struct Prefix {
+    int rem_len;
+    int rem_sum;
+    BigInt val;
+    uint64_t mods[N_SMALL_P];
+};
+
+struct CacheEntry {
+    size_t cnt;
+    std::string upper_mid;
+    double secs;
+};
+
+std::string to_string_bigint(const BigInt& n) {
+    char* raw = mpz_get_str(nullptr, 10, n.z);
+    std::string out(raw ? raw : "0");
+    void (*free_fn)(void*, size_t);
+    mp_get_memory_functions(nullptr, nullptr, &free_fn);
+    if (raw && free_fn) free_fn(raw, std::strlen(raw) + 1);
+    return out;
+}
+
+// Formats either "(xy)" (is_bin = false) or space-separated decimal (is_bin = true)
+std::string format_cell(const std::string& s, bool& is_bin) {
+    if (s.empty()) {
+        is_bin = false;
+        return "";
+    }
+    std::string slips;
+    for (char c : s) {
+        if (c != '0' && c != '1') slips.push_back(c);
+    }
+    if (!slips.empty()) {
+        is_bin = false;
+        return "(" + slips + ")";
+    }
+    is_bin = true;
+    mpz_t val;
+    mpz_init_set_ui(val, 0);
+    for (char c : s) {
+        mpz_mul_2exp(val, val, 1);
+        if (c == '1') mpz_add_ui(val, val, 1);
+    }
+    char* raw = mpz_get_str(nullptr, 10, val);
+    std::string d(raw ? raw : "0");
+    void (*free_fn)(void*, size_t);
+    mp_get_memory_functions(nullptr, nullptr, &free_fn);
+    if (raw && free_fn) free_fn(raw, std::strlen(raw) + 1);
+    mpz_clear(val);
+
+    std::string out;
+    int len = (int)d.size();
+    for (int i = 0; i < len; ++i) {
+        if (i > 0 && (len - i) % 3 == 0) out.push_back(' ');
+        out.push_back(d[i]);
+    }
+    return out;
+}
+
+void build_prefixes(int rem_len, int rem_sum, const BigInt& current, const uint64_t mods[N_SMALL_P],
+                    int split_depth, std::vector<Prefix>& out) {
+    if (split_depth == 0 || rem_len <= 1) {
+        Prefix p;
+        p.rem_len = rem_len;
+        p.rem_sum = rem_sum;
+        p.val = current;
+        for (int i = 0; i < N_SMALL_P; ++i) p.mods[i] = mods[i];
+        out.push_back(std::move(p));
+        return;
+    }
+    int start = (mpz_cmp_ui(current.z, 0) == 0) ? 1 : 0;
+    int end = std::min(9, rem_sum - 1);
+    uint64_t next_mods[N_SMALL_P];
+    BigInt next_val;
+    for (int d = start; d <= end; ++d) {
+        for (int i = 0; i < N_SMALL_P; ++i) {
+            next_mods[i] = (mods[i] * 10 + d) % SMALL_P[i];
+        }
+        mpz_mul_ui(next_val.z, current.z, 10);
+        mpz_add_ui(next_val.z, next_val.z, (unsigned long)d);
+        build_prefixes(rem_len - 1, rem_sum - d, next_val, next_mods, split_depth - 1, out);
+    }
+}
+
+void dfs_collect(int rem_len, int rem_sum, const BigInt& current, const uint64_t mods[N_SMALL_P],
+                 std::vector<BigInt>& out, BigInt& next_val) {
+    if (rem_len == 1) {
+        if (rem_sum == 1 || rem_sum == 3 || rem_sum == 7 || rem_sum == 9) {
+            for (int i = 0; i < N_SMALL_P; ++i) {
+                if ((mods[i] * 10 + rem_sum) % SMALL_P[i] == 0) return;
+            }
+            mpz_mul_ui(next_val.z, current.z, 10);
+            mpz_add_ui(next_val.z, next_val.z, (unsigned long)rem_sum);
+            if (mpz_probab_prime_p(next_val.z, 15) > 0) {
+                out.push_back(next_val);
+            }
+        }
+        return;
+    }
+    int start = (mpz_cmp_ui(current.z, 0) == 0) ? 1 : 0;
+    int end = std::min(9, rem_sum - 1);
+    uint64_t next_mods[N_SMALL_P];
+    BigInt child_val;
+    for (int d = start; d <= end; ++d) {
+        for (int i = 0; i < N_SMALL_P; ++i) {
+            next_mods[i] = (mods[i] * 10 + d) % SMALL_P[i];
+        }
+        mpz_mul_ui(child_val.z, current.z, 10);
+        mpz_add_ui(child_val.z, child_val.z, (unsigned long)d);
+        dfs_collect(rem_len - 1, rem_sum - d, child_val, next_mods, out, next_val);
+    }
+}
+
+std::string format_duration(double secs) {
+    if (secs < 0.0) secs = 0.0;
+    uint64_t total = static_cast<uint64_t>(secs);
+    uint64_t d = total / 86400;
+    total %= 86400;
+    uint64_t h = total / 3600;
+    total %= 3600;
+    uint64_t m = total / 60;
+    uint64_t s = total % 60;
+
+    bool shown = false;
+    std::ostringstream oss;
+
+    auto push_unit = [&](uint64_t v, int width, char sep, bool has_sep, bool force_value) {
+        std::string num;
+        if (v == 0 && !shown && !force_value) {
+            num.assign(width, ' ');
+        } else {
+            std::ostringstream n;
+            n << std::setfill(shown ? '0' : ' ') << std::setw(width) << v;
+            num = n.str();
+            shown = true;
+        }
+        oss << num;
+        if (has_sep) {
+            oss << (shown ? sep : ' ');
+        }
+    };
+
+    push_unit(d, 3, ' ', true,  false); // "   " + " "  (or "  1 ")
+    push_unit(h, 2, ':', true,  false); // "  "  + " "  (or " 2:")
+    push_unit(m, 2, ':', true,  false); // "  "  + " "  (or "05:")
+    push_unit(s, 2, ' ', false, true);  // " 5" when nothing before it, "05" after ':'
+
+    return oss.str();
+}
+
+void write_log_row(std::ofstream& logf, int n, int s, size_t cnt, const std::string& str, double secs) {
+    bool is_bin = false;
+    std::string res = format_cell(str, is_bin);
+    logf << std::right
+         << std::setw(2)  << n << " | "
+         << std::setw(2)  << s << " | "
+         << std::setw(9)  << cnt << " | "
+         << (is_bin ? std::right : std::left)
+         << std::setw(17) << res << " | "
+         << std::right
+         << std::setw(50) << str << " | "
+         << std::setw(12) << (secs < 1.0 ? " " : format_duration(secs)) << std::endl;
+}
+
+std::map<std::pair<int,int>, CacheEntry> load_cache(const std::string& path) {
+    std::map<std::pair<int,int>, CacheEntry> cache;
+    std::ifstream in(path);
+    int n, s;
+    CacheEntry e;
+    while (in >> n >> s >> e.cnt >> e.upper_mid >> e.secs) {
+        cache[{n, s}] = e;
+    }
+    return cache;
+}
+
+void append_cache(std::ofstream& cache_out, int n, int s, const CacheEntry& e) {
+    cache_out << n << '\t' << s << '\t' << e.cnt << '\t'
+              << e.upper_mid << '\t' << std::fixed << std::setprecision(4) << e.secs << std::endl;
+}
+
+std::string solve_cell(int n, int s,
+                       std::map<std::pair<int,int>, CacheEntry>& cache,
+                       std::ofstream& cache_out,
+                       std::ofstream& logf) {
+    if (s == 1 || s == 6 || s == 9) return "";
+    if (s == 3 && n > 1) return "";
+    if (s == 2 && n > 3) return "";
+
+    auto it = cache.find({n, s});
+    if (it != cache.end()) {
+        write_log_row(logf, n, s, it->second.cnt, it->second.upper_mid, it->second.secs);
+        return it->second.upper_mid;
+    }
+
+    if (n == 1) {
+        if (s == 3 || s == 5 || s == 7) {
+            CacheEntry e{1, std::to_string(s), 0.0};
+            cache[{n, s}] = e;
+            append_cache(cache_out, n, s, e);
+            write_log_row(logf, n, s, e.cnt, e.upper_mid, e.secs);
+            return e.upper_mid;
+        }
+        return "";
+    }
+
+    auto t0 = std::chrono::steady_clock::now();
+    uint64_t zero_mods[N_SMALL_P] = {0};
+    std::vector<Prefix> prefixes;
+    int split_depth = std::min(4, std::max(1, n - 2));
+    BigInt zero(0);
+    build_prefixes(n, s, zero, zero_mods, split_depth, prefixes);
+
+    std::vector<std::vector<BigInt>> buckets(prefixes.size());
+
+    #pragma omp parallel
+    {
+        BigInt scratch;
+        #pragma omp for schedule(dynamic, 1)
+        for (size_t i = 0; i < prefixes.size(); ++i) {
+            dfs_collect(prefixes[i].rem_len, prefixes[i].rem_sum, prefixes[i].val,
+                        prefixes[i].mods, buckets[i], scratch);
+        }
+    }
+
+    size_t total = 0;
+    for (const auto& b : buckets) total += b.size();
+    if (total == 0) return "";
+
+    size_t target = total / 2;
+    BigInt upper_mid(0);
+    for (const auto& b : buckets) {
+        if (target < b.size()) {
+            upper_mid = b[target];
+            break;
+        }
+        target -= b.size();
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    double secs = std::chrono::duration<double>(t1 - t0).count();
+    CacheEntry e{total, to_string_bigint(upper_mid), secs};
+    cache[{n, s}] = e;
+    append_cache(cache_out, n, s, e);
+    write_log_row(logf, n, s, e.cnt, e.upper_mid, e.secs);
+    return e.upper_mid;
+}
+
+int main() {
+    std::filesystem::create_directories("cache");
+    auto cache = load_cache("cache/cache.tsv");
+    std::ofstream cache_out("cache/cache.tsv", std::ios::app);
+
+    std::filesystem::create_directories("logs");
+    std::ofstream logf("logs/crunch.log");
+    std::ofstream resf("logs/triangle_results.log");
+
+    // 1. Crunch log header
+    logf << std::right
+         << std::setw(2)  << "n" << " | "
+         << std::setw(2)  << "s" << " | "
+         << std::setw(9)  << "count" << " | "
+         << std::left
+         << std::setw(17) << "result" << " | "
+         << std::right
+         << std::setw(50) << "upper_mid" << " | "
+         << std::setw(12) << "time" << std::endl;
+    logf << std::string(2, '-')  << "-+-"
+         << std::string(2, '-')  << "-+-"
+         << std::string(9, '-')  << "-+-"
+         << std::string(17, '-') << "-+-"
+         << std::string(50, '-') << "-+-"
+         << std::string(12, '-') << std::endl;
+
+    // 2. Fixed-width triangle table header (active cols widened to 21)
+    const int n_w = 2;
+    const int col_w[10] = {3, 3, 3, 21, 21, 3, 21, 21, 3, 21};
+
+    auto print_both = [&](const std::string& line) {
+        std::cout << line << std::endl;
+        resf << line << std::endl;
+    };
+
+    std::ostringstream hdr, sep;
+    hdr << std::right << std::setw(n_w) << "n";
+    sep << std::string(n_w, '-');
+    for (int s = 1; s <= 10; ++s) {
+        hdr << " | " << std::right << std::setw(col_w[s - 1]) << ("s=" + std::to_string(s));
+        sep << "-+-" << std::string(col_w[s - 1], '-');
+    }
+    print_both(hdr.str());
+    print_both(sep.str());
+
+    // 3. Stream row by row until 5 pure-binary hits on s=10 (safety cap n<=50)
+    const int TARGET_S10_BINARIES = 5;
+    const int TARGET_N = 50;
+
+    int s10_binaries = 0;
+
+    for (int n = 1; n <= TARGET_N; ++n) {
+        std::ostringstream row;
+        row << std::right << std::setw(n_w) << n;
+        for (int s = 1; s <= 10; ++s) {
+            std::string str = solve_cell(n, s, cache, cache_out, logf);
+            bool is_bin = false;
+            std::string cell = format_cell(str, is_bin);
+            if (s == 10 && is_bin) ++s10_binaries;
+            row << " | " << (is_bin ? std::right : std::left)
+                << std::setw(col_w[s - 1]) << cell;
+        }
+        print_both(row.str());
+        if (s10_binaries >= TARGET_S10_BINARIES) {
+            std::cout << "\nReached " << s10_binaries << " pure-binary hits for s=10 at n=" << n << "." << std::endl;
+            break;
+        }
+    }
+    return 0;
+}
