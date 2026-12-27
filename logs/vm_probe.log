@@ -1,0 +1,20 @@
+=== Timestamp (UTC) ===
+2026-12-27T17:02:53Z
+=== Host & Kernel ===
+Linux 6.6.159+ x86_64 GNU/Linux
+=== CPU (lscpu) ===
+CPU(s):                                  2
+On-line CPU(s) list:                     0,1
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+Thread(s) per core:                      2
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology nonstop_tsc cpuid tsc_known_freq pni pclmulqdq ssse3 fma cx16 pcid sse4_1 sse4_2 x2apic movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch ssbd ibrs ibpb stibp fsgsbase tsc_adjust bmi1 hle avx2 smep bmi2 erms invpcid rtm rdseed adx smap xsaveopt arat md_clear arch_capabilities
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0,1
+nproc: 2
+=== Memory ===
+               total        used        free      shared  buff/cache   available
+Mem:            12Gi       1.8Gi       7.9Gi       6.5Mi       3.3Gi        10Gi
+Swap:             0B          0B          0B
+=== OpenMP & Cgroup Quota ===
+OMP_NUM_THREADS=unset
+max 100000
