@@ -256,6 +256,12 @@ std::string format_duration(double secs) {
 void write_log_row(std::ofstream& logf, int n, int s, size_t cnt, const std::string& str, double secs) {
     bool is_bin = false;
     std::string res = format_cell(str, is_bin);
+
+    const size_t H_W = 12;
+    size_t hlen = 0;
+    std::string hrun = is_bin ? to_hybrid_gap(str, hlen) : "";
+    std::string hpad = (hlen < H_W) ? std::string(H_W - hlen, ' ') : "";
+
     size_t zlen = 0;
     std::string zrun = to_zero_run(str, zlen);
     const size_t Z_W = 24; // comfortably fits 50-digit sparse strings
@@ -267,6 +273,7 @@ void write_log_row(std::ofstream& logf, int n, int s, size_t cnt, const std::str
          << std::setw(9)  << cnt << " | "
          << (is_bin ? std::right : std::left)
          << std::setw(21) << res << " | "
+         << hpad << hrun << " | "
          << zpad << zrun << " | "
          << std::right
          << std::setw(50) << str << " | "
@@ -399,6 +406,7 @@ int main() {
          << std::left
          << std::setw(21) << "result" << " | "
          << std::right
+         << std::setw(12) << "hybrid" << " | "
          << std::setw(24) << "compact" << " | "
          << std::setw(50) << "upper_mid" << " | "
          << std::setw(12) << "time" << std::endl;
@@ -406,6 +414,7 @@ int main() {
          << std::string(2, '-')  << "-+-"
          << std::string(9, '-')  << "-+-"
          << std::string(21, '-') << "-+-"
+         << std::string(12, '-') << "-+-"
          << std::string(24, '-') << "-+-"
          << std::string(50, '-') << "-+-"
          << std::string(12, '-') << std::endl;
