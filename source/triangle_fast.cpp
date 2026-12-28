@@ -99,6 +99,69 @@ std::string format_cell(const std::string& s, bool& is_bin) {
     return out;
 }
 
+std::string to_hybrid_gap(const std::string& s, size_t& vis_len) {
+    static const char* SUB[10] = {
+        "\xE2\x82\x80", "\xE2\x82\x81", "\xE2\x82\x82", "\xE2\x82\x83", "\xE2\x82\x84",
+        "\xE2\x82\x85", "\xE2\x82\x86", "\xE2\x82\x87", "\xE2\x82\x88", "\xE2\x82\x89"
+    };
+    std::string out;
+    vis_len = 0;
+
+    size_t i = 0;
+    // Advance past the leading '1' (for pure-binary strings, digits are strictly '0'/'1')
+    while (i < s.size() && s[i] != '1') ++i;
+    if (i < s.size()) ++i;
+
+    while (i < s.size()) {
+        size_t zeros = 0;
+        while (i < s.size() && s[i] == '0') { ++zeros; ++i; }
+        if (i < s.size() && s[i] == '1') {
+            if (zeros < 10) {
+                out.push_back(static_cast<char>('0' + zeros));
+                ++vis_len;
+            } else if (zeros < 36) {
+                out.push_back(static_cast<char>('a' + (zeros - 10)));
+                ++vis_len;
+            } else if (zeros < 62) {
+                out.push_back(static_cast<char>('A' + (zeros - 36)));
+                ++vis_len;
+            } else {
+                std::string z = std::to_string(zeros);
+                for (char d : z) { out += SUB[d - '0']; ++vis_len; }
+            }
+            ++i; // consume the closing '1' of this gap
+        }
+    }
+    return out;
+}
+
+std::string to_zero_run(const std::string& s, size_t& vis_len) {
+    static const char* SUB[10] = {
+        "\xE2\x82\x80", "\xE2\x82\x81", "\xE2\x82\x82", "\xE2\x82\x83", "\xE2\x82\x84",
+        "\xE2\x82\x85", "\xE2\x82\x86", "\xE2\x82\x87", "\xE2\x82\x88", "\xE2\x82\x89"
+    };
+    std::string out;
+    vis_len = 0;
+    size_t i = 0;
+    while (i < s.size()) {
+        if (s[i] != '0') {
+            out.push_back(s[i++]);
+            ++vis_len;
+        } else {
+            size_t zeros = 0;
+            while (i < s.size() && s[i] == '0') { ++zeros; ++i; }
+            if (zeros == 1) {
+                out.push_back('0');
+                ++vis_len;
+            } else {
+                std::string z = std::to_string(zeros);
+                for (char d : z) { out += SUB[d - '0']; ++vis_len; }
+            }
+        }
+    }
+    return out;
+}
+
 void build_prefixes(int rem_len, int rem_sum, const BigInt& current, const uint64_t mods[N_SMALL_P],
                     int split_depth, std::vector<Prefix>& out) {
     if (split_depth == 0 || rem_len <= 1) {
@@ -193,12 +256,18 @@ std::string format_duration(double secs) {
 void write_log_row(std::ofstream& logf, int n, int s, size_t cnt, const std::string& str, double secs) {
     bool is_bin = false;
     std::string res = format_cell(str, is_bin);
+    size_t zlen = 0;
+    std::string zrun = to_zero_run(str, zlen);
+    const size_t Z_W = 24; // comfortably fits 50-digit sparse strings
+    std::string zpad = (zlen < Z_W) ? std::string(Z_W - zlen, ' ') : "";
+
     logf << std::right
          << std::setw(2)  << n << " | "
          << std::setw(2)  << s << " | "
          << std::setw(9)  << cnt << " | "
          << (is_bin ? std::right : std::left)
          << std::setw(21) << res << " | "
+         << zpad << zrun << " | "
          << std::right
          << std::setw(50) << str << " | "
          << std::setw(12) << (secs < 1.0 ? " " : format_duration(secs)) << std::endl;
@@ -318,8 +387,10 @@ int main() {
 
     std::filesystem::create_directories("logs");
     std::ofstream logf("logs/crunch.log");
-    std::ofstream resf("logs/triangle_results.log");
-
+    std::ofstream resf_hybrid("logs/triangle_results.log");
+    std::ofstream resf_compact("logs/triangle_results_compact.log");
+    std::ofstream resf_dec("logs/triangle_results_decimal.log");
+    
     // 1. Crunch log header
     logf << std::right
          << std::setw(2)  << "n" << " | "
@@ -328,12 +399,14 @@ int main() {
          << std::left
          << std::setw(21) << "result" << " | "
          << std::right
+         << std::setw(24) << "compact" << " | "
          << std::setw(50) << "upper_mid" << " | "
          << std::setw(12) << "time" << std::endl;
     logf << std::string(2, '-')  << "-+-"
          << std::string(2, '-')  << "-+-"
          << std::string(9, '-')  << "-+-"
          << std::string(21, '-') << "-+-"
+         << std::string(24, '-') << "-+-"
          << std::string(50, '-') << "-+-"
          << std::string(12, '-') << std::endl;
 
@@ -341,9 +414,9 @@ int main() {
     const int n_w = 2;
     const int col_w[10] = {3, 3, 3, 21, 21, 3, 21, 21, 3, 21};
 
-    auto print_both = [&](const std::string& line) {
+    auto print_hybrid = [&](const std::string& line) {
         std::cout << line << std::endl;
-        resf << line << std::endl;
+        resf_hybrid << line << std::endl;
     };
 
     std::ostringstream hdr, sep;
@@ -353,8 +426,12 @@ int main() {
         hdr << " | " << std::right << std::setw(col_w[s - 1]) << ("s=" + std::to_string(s));
         sep << "-+-" << std::string(col_w[s - 1], '-');
     }
-    print_both(hdr.str());
-    print_both(sep.str());
+    print_hybrid(hdr.str());
+    print_hybrid(sep.str());
+    resf_compact << hdr.str() << std::endl;
+    resf_compact << sep.str() << std::endl;
+    resf_dec << hdr.str() << std::endl;
+    resf_dec << sep.str() << std::endl;
 
     // 3. Stream row by row until 5 pure-binary hits on s=10 (safety cap n<=50)
     const int TARGET_S10_BINARIES = 5;
@@ -363,21 +440,51 @@ int main() {
     int s10_binaries = 0;
 
     for (int n = 1; n <= TARGET_N; ++n) {
-        std::ostringstream row;
-        row << std::right << std::setw(n_w) << n;
+        std::ostringstream row_hybrid, row_compact, row_dec;
+        row_hybrid  << std::right << std::setw(n_w) << n;
+        row_compact << std::right << std::setw(n_w) << n;
+        row_dec     << std::right << std::setw(n_w) << n;
+
         for (int s = 1; s <= 10; ++s) {
             std::string str = solve_cell(n, s, cache, cache_out, logf);
             bool is_bin = false;
-            std::string cell = format_cell(str, is_bin);
+            std::string cell_dec = format_cell(str, is_bin);
             if (s == 10 && is_bin) ++s10_binaries;
-            row << " | " << (is_bin ? std::right : std::left)
-                << std::setw(col_w[s - 1]) << cell;
+
+            // Original decimal table -> triangle_results_decimal.log
+            row_dec << " | " << (is_bin ? std::right : std::left)
+                    << std::setw(col_w[s - 1]) << cell_dec;
+
+            if (is_bin) {
+                size_t w = static_cast<size_t>(col_w[s - 1]);
+
+                // Compact zero-run table -> triangle_results_compact.log
+                size_t zlen = 0;
+                std::string zrun = to_zero_run(str, zlen);
+                std::string zpad = (zlen < w) ? std::string(w - zlen, ' ') : "";
+                row_compact << " | " << zpad << zrun;
+
+                // Hybrid super-compact table -> console + triangle_results.log
+                size_t hlen = 0;
+                std::string hrun = to_hybrid_gap(str, hlen);
+                std::string hpad = (hlen < w) ? std::string(w - hlen, ' ') : "";
+                row_hybrid << " | " << hpad << hrun;
+            } else {
+                row_compact << " | " << std::left
+                            << std::setw(col_w[s - 1]) << cell_dec;
+                row_hybrid  << " | " << std::left
+                            << std::setw(col_w[s - 1]) << cell_dec;
+            }
         }
-        print_both(row.str());
+        print_hybrid(row_hybrid.str());
+        resf_compact << row_compact.str() << std::endl;
+        resf_dec << row_dec.str() << std::endl;
+
         if (s10_binaries >= TARGET_S10_BINARIES) {
             std::cout << "\nReached " << s10_binaries << " pure-binary hits for s=10 at n=" << n << "." << std::endl;
             break;
         }
     }
+
     return 0;
 }
