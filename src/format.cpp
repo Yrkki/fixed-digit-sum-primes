@@ -99,13 +99,8 @@ std::string to_zero_run(const std::string& s, size_t& vis_len) {
         } else {
             size_t zeros = 0;
             while (i < s.size() && s[i] == '0') { ++zeros; ++i; }
-            if (zeros == 1) {
-                out.push_back('0');
-                ++vis_len;
-            } else {
-                std::string z = std::to_string(zeros);
-                for (char d : z) { out += SUB_DIGITS[d - '0']; ++vis_len; }
-            }
+            std::string z = std::to_string(zeros);
+            for (char d : z) { out += SUB_DIGITS[d - '0']; ++vis_len; }
         }
     }
     return out;
