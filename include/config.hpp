@@ -21,7 +21,9 @@ struct TargetShape {
 /**
  * @brief Active run configuration. Edit these three values and re-run to target a new shape.
  */
-inline constexpr TargetShape ACTIVE_SHAPE{10, 50, 5};
+// inline constexpr TargetShape ACTIVE_SHAPE{10, 50, 5};
+// inline constexpr TargetShape ACTIVE_SHAPE{4, 100, 100};
+inline constexpr TargetShape ACTIVE_SHAPE{7, 100, 100};
 
 /**
  * @brief Small odd primes 7..199 used for incremental modular rejection during DFS.
