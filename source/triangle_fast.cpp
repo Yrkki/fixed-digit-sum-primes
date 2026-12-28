@@ -198,10 +198,33 @@ void write_log_row(std::ofstream& logf, int n, int s, size_t cnt, const std::str
          << std::setw(2)  << s << " | "
          << std::setw(9)  << cnt << " | "
          << (is_bin ? std::right : std::left)
-         << std::setw(17) << res << " | "
+         << std::setw(21) << res << " | "
          << std::right
          << std::setw(50) << str << " | "
          << std::setw(12) << (secs < 1.0 ? " " : format_duration(secs)) << std::endl;
+}
+
+static void trim_to_last_newline(const std::filesystem::path& p) {
+  if (!std::filesystem::exists(p)) return;
+  std::fstream f(p, std::ios::in | std::ios::out | std::ios::binary);
+  if (!f) return;
+
+  f.seekg(0, std::ios::end);
+  std::streamoff size = f.tellg();
+  if (size <= 0) return;
+
+  std::streamoff pos = size - 1;
+  char ch = 0;
+  while (pos >= 0) {
+    f.seekg(pos);
+    f.get(ch);
+    if (ch == '\n') break;
+    --pos;
+  }
+
+  if (pos < size - 1) {
+    std::filesystem::resize_file(p, static_cast<std::uintmax_t>(pos + 1));
+  }
 }
 
 std::map<std::pair<int,int>, CacheEntry> load_cache(const std::string& path) {
@@ -289,6 +312,7 @@ std::string solve_cell(int n, int s,
 
 int main() {
     std::filesystem::create_directories("cache");
+    trim_to_last_newline("cache/cache.tsv");
     auto cache = load_cache("cache/cache.tsv");
     std::ofstream cache_out("cache/cache.tsv", std::ios::app);
 
@@ -302,14 +326,14 @@ int main() {
          << std::setw(2)  << "s" << " | "
          << std::setw(9)  << "count" << " | "
          << std::left
-         << std::setw(17) << "result" << " | "
+         << std::setw(21) << "result" << " | "
          << std::right
          << std::setw(50) << "upper_mid" << " | "
          << std::setw(12) << "time" << std::endl;
     logf << std::string(2, '-')  << "-+-"
          << std::string(2, '-')  << "-+-"
          << std::string(9, '-')  << "-+-"
-         << std::string(17, '-') << "-+-"
+         << std::string(21, '-') << "-+-"
          << std::string(50, '-') << "-+-"
          << std::string(12, '-') << std::endl;
 
